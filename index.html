@@ -352,7 +352,7 @@ async function openEnvelope(text, f) {
   return Object.assign(s, { path: f.path, device: env.cihaz || f.device, name: env.dosya || f.name, sha: f.sha, running: !!env.suruyor, sentAt: env.gonderim, version: env.surum });
 }
 
-function emptyStats() { return { errors: 0, warnings: 0, limits: 0, net: 0, steps: 0, loads: [], beats: [] }; }
+function emptyStats() { return { errors: 0, warnings: 0, limits: 0, net: 0, steps: 0, loads: [], beats: [], reports: [] }; }
 
 const LINE = /^(\d\d:\d\d:\d\d\.\d{3}) \+([\d.,]+)s ([IWEXA])  ?(.*)$/;
 function parseLog(text) {
@@ -400,6 +400,7 @@ function classify(e, st) {
   if (/HTTP 429/.test(e.msg) && e.cat === 'Servis') st.limits++;
   if (e.cat === 'Ağ') st.net++;
   if (e.cat === 'Adım') st.steps++;
+  if (e.cat === 'SORUN') st.reports.push({ time: e.time, msg: e.msg });
   let a;
   if ((a = e.msg.match(/^Alan yüklendi: (.+?) · (\w+) · ([\d.,]+) sn(?: · servis hatası: (.*))?/))) st.loads.push({ time: e.time, area: a[1], origin: a[2], secs: a[3], note: a[4] || '', ok: true });
   else if ((a = e.msg.match(/^Alan açılamadı: (.+?) · ([\d.,]+) sn · (.*)$/))) st.loads.push({ time: e.time, area: a[1], origin: 'Hata', secs: a[2], note: a[3], ok: false });
@@ -414,7 +415,7 @@ function sessionDate(name) {
 }
 function fmtDate(d) { return d ? d.toLocaleString('tr-TR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '?'; }
 function fmtDur(s) { if (!s) return '0 sn'; const m = Math.floor(s / 60); return m >= 60 ? `${Math.floor(m / 60)} sa ${m % 60} dk` : m ? `${m} dk ${Math.round(s % 60)} sn` : `${Math.round(s)} sn`; }
-const problem = s => s.error || s.stats.errors > 0 || s.crashedBefore;
+const problem = s => s.error || s.stats.errors > 0 || s.crashedBefore || s.stats.reports.length > 0;
 
 function renderList() {
   const dev = $('#deviceFilter').value, only = $('#onlyProblems').checked;
@@ -430,10 +431,11 @@ function renderList() {
     else {
       if (s.version) pills.push(el('span', { class: 'pill' }, 'v' + s.version));
       if (s.running) pills.push(el('span', { class: 'pill live' }, 'sürüyordu'));
+      if (s.stats.reports.length) pills.push(el('span', { class: 'pill bad' }, s.stats.reports.length + ' sorun bildirildi'));
       if (s.stats.errors) pills.push(el('span', { class: 'pill bad' }, s.stats.errors + ' hata'));
       if (s.crashedBefore) pills.push(el('span', { class: 'pill bad' }, 'önceki çökmüş'));
       if (s.stats.warnings) pills.push(el('span', { class: 'pill mid' }, s.stats.warnings + ' uyarı'));
-      if (!s.stats.errors && !s.crashedBefore) pills.push(el('span', { class: 'pill ok' }, 'sorunsuz'));
+      if (!s.stats.errors && !s.crashedBefore && !s.stats.reports.length) pills.push(el('span', { class: 'pill ok' }, 'sorunsuz'));
     }
     items.push(el('button', { class: 'item' + (current === f.path ? ' active' : ''), onclick: () => select(f.path) },
       el('div', { class: 't' }, el('span', {}, fmtDate(sessionDate(f.name))), el('span', { class: 'fine' }, s && !s.error ? fmtDur(s.duration) : '')),
@@ -447,6 +449,7 @@ function renderList() {
 let filter = 'all', query = '', limit = 400;
 const FILTERS = [
   ['all', 'Tümü', () => true],
+  ['reports', 'Bildirilen sorunlar', e => e.cat === 'SORUN'],
   ['problems', 'Sorunlar', e => 'EXAWS'.includes(e.level)],
   ['steps', 'Kullanıcı adımları', e => e.cat === 'Adım'],
   ['service', 'Servis', e => e.cat === 'Servis' || e.cat === 'Ağ'],
@@ -481,6 +484,7 @@ function renderDetail() {
 
   const lastBeat = st.beats[st.beats.length - 1];
   const tiles = el('dl', { class: 'tiles' },
+    tile('Bildirilen sorun', st.reports.length, st.reports.length ? 'bad' : ''),
     tile('Hata', st.errors, st.errors ? 'bad' : 'ok'),
     tile('Uyarı', st.warnings, st.warnings ? 'mid' : ''),
     tile('Hız sınırı (429)', st.limits, st.limits ? 'mid' : ''),
@@ -489,6 +493,10 @@ function renderDetail() {
     tile('Son fps', lastBeat ? lastBeat.fps : '–', lastBeat && lastBeat.fps < 60 ? 'mid' : ''));
 
   const parts = [head, tiles];
+  if (st.reports.length) parts.push(el('div', { class: 'notice bad' },
+    el('b', {}, `Kullanıcı ${st.reports.length} kez "Sorun bildir" düğmesine bastı. `),
+    'Sorundan hemen önceki satırlara bakmak için zaman çizelgesinde o saati arayın: ',
+    ...st.reports.map((r, i) => el('span', {}, (i ? ', ' : '') + r.time.slice(0, 8)))));
   if (s.crashedBefore) parts.push(el('div', { class: 'notice bad' }, 'Bu cihazda bir önceki oturum düzgün kapanmamış (çökme, güç kesilmesi ya da sistemin uygulamayı kapatması). O oturumun logu listede bunun hemen altındadır.'));
 
   if (st.loads.length) {
